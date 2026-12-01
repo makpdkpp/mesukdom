@@ -3,8 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\SendLineMessageJob;
-use App\Models\Building;
 use App\Mail\PaymentNotification;
+use App\Models\Building;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\CustomerDocument;
@@ -13,17 +13,24 @@ use App\Models\Invoice;
 use App\Models\LineMessage;
 use App\Models\LineWebhookLog;
 use App\Models\NotificationLog;
+use App\Models\OwnerLineLink;
 use App\Models\Payment;
 use App\Models\Plan;
+use App\Models\PlatformSetting;
 use App\Models\RepairRequest;
 use App\Models\Room;
 use App\Models\SlipVerificationUsage;
 use App\Models\Tenant;
-use App\Models\UtilityRecord;
 use App\Models\User;
+use App\Models\UtilityRecord;
 use App\Services\Line\LineService;
+use App\Services\Line\MessageBuilder;
+use App\Services\Line\OwnerFlexBuilder;
+use App\Services\Line\ResidentFlexBuilder;
+use App\Services\OwnerLineLinkService;
 use App\Services\PromptPayService;
 use App\Services\SlipVerificationService;
+use App\Support\OwnerNotifier;
 use App\Support\SettingAuditLogger;
 use App\Support\TenantContext;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -31,16 +38,16 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
-use Illuminate\Support\Carbon;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class DashboardController extends Controller
 {
@@ -189,9 +196,9 @@ class DashboardController extends Controller
         return back()->with('status', 'Building saved successfully.');
     }
 
-    public function updateBuilding(Request $request, int $building): RedirectResponse
+    public function updateBuilding(Request $request, Building $building): RedirectResponse
     {
-        $building = Building::query()->with('rooms')->findOrFail($building);
+        $building->load('rooms');
         $validated = $this->validateBuilding($request, $building);
 
         if ($building->rooms->contains(fn (Room $room): bool => $room->floor > $validated['floor_count'])) {
@@ -226,9 +233,9 @@ class DashboardController extends Controller
         return back()->with('status', 'Building updated successfully.');
     }
 
-    public function destroyBuilding(int $building): RedirectResponse
+    public function destroyBuilding(Building $building): RedirectResponse
     {
-        $building = Building::query()->withCount('rooms')->findOrFail($building);
+        $building->loadCount('rooms');
 
         if ($building->rooms_count > 0) {
             return back()->with('error', 'Cannot delete a building that still has rooms.');
@@ -263,17 +270,15 @@ class DashboardController extends Controller
         return back()->with('status', 'Room saved successfully.');
     }
 
-    public function updateRoom(Request $request, int $room): RedirectResponse
+    public function updateRoom(Request $request, Room $room): RedirectResponse
     {
-        $room = Room::query()->findOrFail($room);
         $room->update($this->validateRoom($request));
 
         return back()->with('status', 'Room updated successfully.');
     }
 
-    public function destroyRoom(int $room): RedirectResponse
+    public function destroyRoom(Room $room): RedirectResponse
     {
-        $room = Room::query()->findOrFail($room);
         $room->delete();
 
         return back()->with('status', 'Room deleted successfully.');
@@ -297,26 +302,22 @@ class DashboardController extends Controller
         return back()->with('status', 'Customer saved successfully.');
     }
 
-    public function updateCustomer(Request $request, int $customer): RedirectResponse
+    public function updateCustomer(Request $request, Customer $customer): RedirectResponse
     {
-        $customer = Customer::query()->findOrFail($customer);
         $customer->update($this->validateCustomer($request));
 
         return back()->with('status', 'Customer updated successfully.');
     }
 
-    public function destroyCustomer(int $customer): RedirectResponse
+    public function destroyCustomer(Customer $customer): RedirectResponse
     {
-        $customer = Customer::query()->findOrFail($customer);
         $customer->delete();
 
         return back()->with('status', 'Customer deleted successfully.');
     }
 
-    public function createCustomerLineLink(int $customer): RedirectResponse
+    public function createCustomerLineLink(Customer $customer): RedirectResponse
     {
-        $customer = Customer::query()->findOrFail($customer);
-
         CustomerLineLink::query()
             ->where('customer_id', $customer->id)
             ->whereNull('used_at')
@@ -374,29 +375,47 @@ class DashboardController extends Controller
     {
         $request->validate([
             'document_type' => ['required', 'in:id_card,profile_photo,contract,other'],
-            'file'          => ['required', 'file', 'mimes:jpg,jpeg,png,gif,pdf', 'max:5120'],
+            'file' => ['required', 'file', 'mimes:jpg,jpeg,png,gif,pdf', 'max:5120'],
         ]);
 
         $file = $request->file('file');
         $tenantId = app(TenantContext::class)->id();
+        abort_unless($tenantId !== null && $tenantId === $customer->tenant_id, 404);
         $path = $file->store(
-            'documents/' . $tenantId . '/' . $customer->id,
-            'public'
+            'customer-documents/'.$tenantId.'/'.$customer->id,
+            'local'
         );
 
         $customer->documents()->create([
-            'tenant_id'     => $tenantId,
+            'tenant_id' => $tenantId,
             'document_type' => $request->input('document_type'),
             'original_name' => $file->getClientOriginalName(),
-            'file_path'     => $path,
+            'file_path' => $path,
         ]);
 
         return back()->with('status', 'Document uploaded successfully.');
     }
 
+    public function showCustomerDocument(Customer $customer, CustomerDocument $document): BinaryFileResponse
+    {
+        abort_unless(app(TenantContext::class)->id() === $customer->tenant_id, 404);
+        abort_unless($document->customer_id === $customer->id, 404);
+        abort_unless($document->tenant_id === $customer->tenant_id, 404);
+
+        $disk = Storage::disk('local');
+        abort_unless($disk->exists($document->file_path), 404);
+
+        return response()->file($disk->path($document->file_path), [
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     public function destroyCustomerDocument(Customer $customer, CustomerDocument $document): RedirectResponse
     {
+        abort_unless(app(TenantContext::class)->id() === $customer->tenant_id, 404);
         abort_unless($document->customer_id === $customer->id, 403);
+        abort_unless($document->tenant_id === $customer->tenant_id, 404);
+        Storage::disk('local')->delete($document->file_path);
         Storage::disk('public')->delete($document->file_path);
         $document->delete();
 
@@ -437,9 +456,8 @@ class DashboardController extends Controller
         return back()->with('status', 'Contract saved successfully.');
     }
 
-    public function updateContract(Request $request, int $contract): RedirectResponse
+    public function updateContract(Request $request, Contract $contract): RedirectResponse
     {
-        $contract = Contract::query()->findOrFail($contract);
         $originalRoom = $contract->room;
 
         $contract->update($this->validateContract($request));
@@ -454,9 +472,8 @@ class DashboardController extends Controller
         return back()->with('status', 'Contract updated successfully.');
     }
 
-    public function destroyContract(int $contract): RedirectResponse
+    public function destroyContract(Contract $contract): RedirectResponse
     {
-        $contract = Contract::query()->findOrFail($contract);
         $room = $contract->room;
 
         $contract->delete();
@@ -628,21 +645,24 @@ class DashboardController extends Controller
     public function storePayment(Request $request, SlipVerificationService $slipVerificationService): RedirectResponse
     {
         $validated = $this->validatePayment($request);
-        $existingPayment = $this->findActivePaymentForInvoice((int) $validated['invoice_id']);
 
-        if ($existingPayment instanceof Payment) {
+        $file = $request->file('slip');
+        unset($validated['slip']);
+
+        [$payment, $created] = $this->createActivePayment($validated);
+
+        if (! $created) {
             return back()
                 ->withInput()
-                ->with('error', $this->duplicatePaymentMessage($existingPayment));
+                ->with('error', $this->duplicatePaymentMessage($payment));
         }
 
-        if ($request->hasFile('slip')) {
-            $tenant = app(TenantContext::class)->tenant();
-            $tenantId = $tenant?->id ?? 'shared';
-            $validated['slip_path'] = $request->file('slip')->store("slips/{$tenantId}", 'local');
+        if ($file) {
+            $tenantId = app(TenantContext::class)->id();
+            $slipPath = $file->store("slips/{$tenantId}", 'local');
+            $payment->update(['slip_path' => $slipPath]);
         }
 
-        $payment = Payment::create($validated);
         $verificationOutcome = null;
         $autoApproved = false;
 
@@ -766,36 +786,36 @@ class DashboardController extends Controller
     public function settings(): View
     {
         $tenant = app(TenantContext::class)->tenant();
-        /** @var \App\Models\User $user */
+        /** @var User $user */
         $user = auth()->user();
-        $linkService = app(\App\Services\OwnerLineLinkService::class);
+        $linkService = app(OwnerLineLinkService::class);
 
         return view('dashboard.settings', [
             'tenant' => $tenant,
-            'ownerActiveLink' => $linkService->findActiveTokenFor($user, \App\Models\OwnerLineLink::SCOPE_TENANT),
-            'ownerLinkTtlMinutes' => \App\Services\OwnerLineLinkService::TTL_MINUTES,
-            'platformDefaults' => \App\Models\PlatformSetting::current(),
+            'ownerActiveLink' => $linkService->findActiveTokenFor($user, OwnerLineLink::SCOPE_TENANT),
+            'ownerLinkTtlMinutes' => OwnerLineLinkService::TTL_MINUTES,
+            'platformDefaults' => PlatformSetting::current(),
         ]);
     }
 
     public function updateSettings(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'promptpay_number'          => ['nullable', 'string', 'max:20', 'regex:/^[0-9\-]+$/'],
-            'line_channel_id'           => ['nullable', 'string', 'max:100'],
-            'line_basic_id'             => ['nullable', 'string', 'max:100'],
+            'promptpay_number' => ['nullable', 'string', 'max:20', 'regex:/^[0-9\-]+$/'],
+            'line_channel_id' => ['nullable', 'string', 'max:100'],
+            'line_basic_id' => ['nullable', 'string', 'max:100'],
             'line_channel_access_token' => ['nullable', 'string', 'max:500'],
-            'line_channel_secret'       => ['nullable', 'string', 'max:255'],
-            'support_contact_name'      => ['nullable', 'string', 'max:255'],
-            'support_contact_phone'     => ['nullable', 'string', 'max:50'],
-            'support_line_id'           => ['nullable', 'string', 'max:100'],
-            'default_water_fee'         => ['nullable', 'numeric', 'min:0', 'max:999999.99'],
-            'default_electricity_fee'   => ['nullable', 'numeric', 'min:0', 'max:999999.99'],
+            'line_channel_secret' => ['nullable', 'string', 'max:255'],
+            'support_contact_name' => ['nullable', 'string', 'max:255'],
+            'support_contact_phone' => ['nullable', 'string', 'max:50'],
+            'support_line_id' => ['nullable', 'string', 'max:100'],
+            'default_water_fee' => ['nullable', 'numeric', 'min:0', 'max:999999.99'],
+            'default_electricity_fee' => ['nullable', 'numeric', 'min:0', 'max:999999.99'],
             'utility_entry_reminder_day' => ['nullable', 'integer', 'between:1,31'],
-            'invoice_generate_day'      => ['nullable', 'integer', 'between:1,31'],
-            'invoice_send_day'          => ['nullable', 'integer', 'between:1,31'],
-            'invoice_due_day'           => ['nullable', 'integer', 'between:1,31'],
-            'invoice_send_channels'     => ['nullable', Rule::in(['line', 'email', 'both'])],
+            'invoice_generate_day' => ['nullable', 'integer', 'between:1,31'],
+            'invoice_send_day' => ['nullable', 'integer', 'between:1,31'],
+            'invoice_due_day' => ['nullable', 'integer', 'between:1,31'],
+            'invoice_send_channels' => ['nullable', Rule::in(['line', 'email', 'both'])],
             'overdue_reminder_after_days' => ['nullable', 'integer', 'between:1,31'],
             'overdue_reminder_channels' => ['nullable', Rule::in(['line', 'email', 'both'])],
             'notify_owner_payment_received' => ['nullable', Rule::in(['inherit', 'on', 'off'])],
@@ -847,22 +867,22 @@ class DashboardController extends Controller
         ];
 
         $tenant?->update([
-            'promptpay_number'          => $validated['promptpay_number'] ?? null,
-            'line_channel_id'           => $validated['line_channel_id'] ?? null,
-            'line_basic_id'             => $validated['line_basic_id'] ?? null,
-            'line_webhook_url'          => $webhookUrl,
+            'promptpay_number' => $validated['promptpay_number'] ?? null,
+            'line_channel_id' => $validated['line_channel_id'] ?? null,
+            'line_basic_id' => $validated['line_basic_id'] ?? null,
+            'line_webhook_url' => $webhookUrl,
             'line_channel_access_token' => $lineChannelAccessToken,
-            'line_channel_secret'       => $lineChannelSecret,
-            'support_contact_name'      => $validated['support_contact_name'] ?? null,
-            'support_contact_phone'     => $validated['support_contact_phone'] ?? null,
-            'support_line_id'           => $validated['support_line_id'] ?? null,
-            'default_water_fee'         => $validated['default_water_fee'] ?? $tenant?->default_water_fee ?? 0,
-            'default_electricity_fee'   => $validated['default_electricity_fee'] ?? $tenant?->default_electricity_fee ?? 0,
+            'line_channel_secret' => $lineChannelSecret,
+            'support_contact_name' => $validated['support_contact_name'] ?? null,
+            'support_contact_phone' => $validated['support_contact_phone'] ?? null,
+            'support_line_id' => $validated['support_line_id'] ?? null,
+            'default_water_fee' => $validated['default_water_fee'] ?? $tenant?->default_water_fee ?? 0,
+            'default_electricity_fee' => $validated['default_electricity_fee'] ?? $tenant?->default_electricity_fee ?? 0,
             'utility_entry_reminder_day' => $validated['utility_entry_reminder_day'] ?? $tenant?->utility_entry_reminder_day ?? 25,
-            'invoice_generate_day'      => $validated['invoice_generate_day'] ?? $tenant?->invoice_generate_day ?? 1,
-            'invoice_send_day'          => $validated['invoice_send_day'] ?? $tenant?->invoice_send_day ?? 2,
-            'invoice_due_day'           => array_key_exists('invoice_due_day', $validated) ? $validated['invoice_due_day'] : $tenant?->invoice_due_day,
-            'invoice_send_channels'     => $validated['invoice_send_channels'] ?? $tenant?->invoice_send_channels ?? 'line',
+            'invoice_generate_day' => $validated['invoice_generate_day'] ?? $tenant?->invoice_generate_day ?? 1,
+            'invoice_send_day' => $validated['invoice_send_day'] ?? $tenant?->invoice_send_day ?? 2,
+            'invoice_due_day' => array_key_exists('invoice_due_day', $validated) ? $validated['invoice_due_day'] : $tenant?->invoice_due_day,
+            'invoice_send_channels' => $validated['invoice_send_channels'] ?? $tenant?->invoice_send_channels ?? 'line',
             'overdue_reminder_after_days' => $validated['overdue_reminder_after_days'] ?? $tenant?->overdue_reminder_after_days ?? 1,
             'overdue_reminder_channels' => $validated['overdue_reminder_channels'] ?? $tenant?->overdue_reminder_channels ?? 'line',
             'notify_owner_payment_received' => $this->notifyOverrideToBool($validated['notify_owner_payment_received'] ?? null),
@@ -907,8 +927,9 @@ class DashboardController extends Controller
         return back()->with('status', 'LINE rich menu synced successfully.');
     }
 
-    public function promptpayQr(Invoice $invoice): \Illuminate\Http\Response
+    public function promptpayQr(string $invoice): Response
     {
+        $invoice = Invoice::query()->where('public_id', $invoice)->firstOrFail();
         $tenant = $invoice->tenant;
         abort_if(! $tenant?->promptpay_number, 404, 'PromptPay not configured for this tenant.');
 
@@ -944,8 +965,9 @@ class DashboardController extends Controller
         return back()->with('success', "Tenant '{$tenant->name}' has been reactivated.");
     }
 
-    public function residentInvoice(Invoice $invoice): View
+    public function residentInvoice(string $invoice): View
     {
+        $invoice = $this->resolveSignedResidentInvoice($invoice);
         abort_if($invoice->tenant?->status === 'suspended', 403, 'This service is currently unavailable.');
 
         $invoice->markAsOverdueIfNecessary();
@@ -960,13 +982,16 @@ class DashboardController extends Controller
         }
 
         return view('resident.invoice', [
-            'invoice'     => $invoice,
+            'invoice' => $invoice,
             'promptpayQr' => $promptpayQr,
         ]);
     }
 
-    public function residentDownloadReceipt(Invoice $invoice, Payment $payment): Response
+    public function residentDownloadReceipt(string $invoice, int $payment): Response
     {
+        $invoice = $this->resolveSignedResidentInvoice($invoice);
+        $payment = Payment::query()->where('invoice_id', $invoice->id)->findOrFail($payment);
+
         if ((int) $payment->invoice_id !== $invoice->id || $payment->status !== 'approved') {
             abort(404);
         }
@@ -979,8 +1004,9 @@ class DashboardController extends Controller
         ])->download(($payment->receipt_no ?? 'RECEIPT-'.$payment->id).'.pdf');
     }
 
-    public function residentPaySlip(Request $request, Invoice $invoice, SlipVerificationService $slipVerificationService): RedirectResponse
+    public function residentPaySlip(Request $request, string $invoice, SlipVerificationService $slipVerificationService): RedirectResponse
     {
+        $invoice = $this->resolveSignedResidentInvoice($invoice);
         abort_if($invoice->tenant?->status === 'suspended', 403, 'This service is currently unavailable.');
 
         $invoice->markAsOverdueIfNecessary();
@@ -995,31 +1021,81 @@ class DashboardController extends Controller
             'payment_date' => ['required', 'date'],
         ]);
 
-        $existingPayment = $this->findActivePaymentForInvoice($invoice->id);
+        $slipPath = $request->file('slip')->store("slips/{$invoice->tenant_id}/resident", 'local');
+        try {
+            [$payment, $error, $oldSlipPath] = DB::transaction(function () use ($invoice, $request, $slipPath): array {
+                $lockedInvoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
 
-        if ($existingPayment instanceof Payment && $existingPayment->status === 'approved') {
-            return back()->with('error', 'This invoice already has an approved payment.');
-        }
+                if (in_array($lockedInvoice->status, ['paid', 'cancelled'], true)) {
+                    return [null, 'This invoice has already been settled.', null];
+                }
 
-        if ($existingPayment instanceof Payment
-            && ($existingPayment->status !== 'pending' || $existingPayment->method !== 'slip')) {
+                $existingPayment = Payment::query()
+                    ->where('invoice_id', $lockedInvoice->id)
+                    ->whereIn('status', ['pending', 'approved'])
+                    ->lockForUpdate()
+                    ->latest('id')
+                    ->first();
+
+                if ($existingPayment?->status === 'approved') {
+                    return [null, 'This invoice already has an approved payment.', null];
+                }
+
+                if ($existingPayment && ($existingPayment->status !== 'pending' || $existingPayment->method !== 'slip')) {
+                    return [null, $this->duplicatePaymentMessage($existingPayment), null];
+                }
+
+                if ($existingPayment) {
+                    $old = $existingPayment->slip_path;
+                    $existingPayment->forceFill([
+                        'amount' => $request->input('amount'),
+                        'payment_date' => $request->input('payment_date'),
+                        'slip_path' => $slipPath,
+                        'notes' => 'Re-submitted by resident via portal',
+                        'receipt_no' => null,
+                        'verification_provider' => null,
+                        'verification_status' => null,
+                        'verification_note' => null,
+                        'verification_qr_code' => null,
+                        'verification_payload' => null,
+                        'verification_checked_at' => null,
+                    ])->save();
+
+                    return [$existingPayment, null, $old];
+                }
+
+                $payment = Payment::create([
+                    'tenant_id' => $lockedInvoice->tenant_id,
+                    'invoice_id' => $lockedInvoice->id,
+                    'amount' => $request->input('amount'),
+                    'payment_date' => $request->input('payment_date'),
+                    'method' => 'slip',
+                    'status' => 'pending',
+                    'slip_path' => $slipPath,
+                    'notes' => 'Submitted by resident via portal',
+                ]);
+
+                return [$payment, null, null];
+            });
+        } catch (QueryException $exception) {
+            Storage::disk('local')->delete($slipPath);
+            $existingPayment = $this->findActivePaymentForInvoice($invoice->id);
+            if (! $existingPayment) {
+                throw $exception;
+            }
+
             return back()->with('error', $this->duplicatePaymentMessage($existingPayment));
         }
 
-        $slipPath = $request->file('slip')->store("slips/{$invoice->tenant_id}/resident", 'local');
+        if (! $payment instanceof Payment) {
+            Storage::disk('local')->delete($slipPath);
 
-        $payment = $existingPayment instanceof Payment
-            ? $this->refreshResidentSlipPayment($existingPayment, $invoice, $slipPath, $request)
-            : Payment::create([
-                'tenant_id' => $invoice->tenant_id,
-                'invoice_id' => $invoice->id,
-                'amount' => $request->input('amount'),
-                'payment_date' => $request->input('payment_date'),
-                'method' => 'slip',
-                'status' => 'pending',
-                'slip_path' => $slipPath,
-                'notes' => 'Submitted by resident via portal',
-            ]);
+            return back()->with('error', $error ?? 'Unable to accept this payment submission.');
+        }
+
+        if ($oldSlipPath && $oldSlipPath !== $slipPath) {
+            Storage::disk('local')->delete($oldSlipPath);
+        }
 
         $verificationOutcome = $slipVerificationService->verifyPayment($payment);
         $autoApproved = $this->autoApprovePaymentIfSlipVerified($payment);
@@ -1073,6 +1149,58 @@ class DashboardController extends Controller
             ->whereIn('status', ['pending', 'approved'])
             ->latest('id')
             ->first();
+    }
+
+    /**
+     * Serialize payment submissions on the invoice row; the unique nullable
+     * active_invoice_id index is the database-level backstop for concurrent requests.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return array{Payment, bool}
+     */
+    protected function createActivePayment(array $attributes): array
+    {
+        $invoiceId = (int) $attributes['invoice_id'];
+
+        try {
+            return DB::transaction(function () use ($attributes, $invoiceId): array {
+                $invoice = Invoice::query()->lockForUpdate()->findOrFail($invoiceId);
+                $existing = Payment::query()
+                    ->where('invoice_id', $invoice->id)
+                    ->whereIn('status', ['pending', 'approved'])
+                    ->lockForUpdate()
+                    ->latest('id')
+                    ->first();
+
+                if ($existing) {
+                    return [$existing, false];
+                }
+
+                $attributes['tenant_id'] = $invoice->tenant_id;
+
+                return [Payment::create($attributes), true];
+            });
+        } catch (QueryException $exception) {
+            $existing = $this->findActivePaymentForInvoice($invoiceId);
+            if ($existing) {
+                return [$existing, false];
+            }
+
+            throw $exception;
+        }
+    }
+
+    protected function resolveSignedResidentInvoice(string $publicId): Invoice
+    {
+        // Signed middleware runs before the controller, so tenant lookup is explicit and
+        // cannot be reached with an unsigned public invoice identifier.
+        $invoice = Invoice::withoutGlobalScope('tenant')
+            ->where('public_id', $publicId)
+            ->firstOrFail();
+
+        app(TenantContext::class)->set($invoice->tenant);
+
+        return $invoice;
     }
 
     protected function duplicatePaymentMessage(Payment $payment): string
@@ -1162,7 +1290,7 @@ class DashboardController extends Controller
 
     protected function sendPaymentEmailNotification(Payment $payment, string $event): void
     {
-        /** @var \App\Models\Customer|null $customer */
+        /** @var Customer|null $customer */
         $customer = $payment->invoice?->customer;
         $invoiceNo = $payment->invoice?->invoice_no ?? '-';
         $email = $customer?->email;
@@ -1195,7 +1323,7 @@ class DashboardController extends Controller
     protected function sendLineNotification(Invoice $invoice, string $event): void
     {
         $invoice->loadMissing(['customer', 'room']);
-        /** @var \App\Models\Customer|null $customer */
+        /** @var Customer|null $customer */
         $customer = $invoice->customer;
 
         $invoiceUrl = $invoice->signedResidentUrl();
@@ -1210,7 +1338,7 @@ class DashboardController extends Controller
             $invoiceUrl
         );
 
-        /** @var \App\Models\Tenant|null $invoiceTenant */
+        /** @var Tenant|null $invoiceTenant */
         $invoiceTenant = $invoice->tenant ?? app(TenantContext::class)->tenant();
 
         if (! $invoiceTenant) {
@@ -1225,7 +1353,7 @@ class DashboardController extends Controller
             $customer?->name,
             $customer?->id,
             ['invoice_id' => $invoice->id],
-            app(\App\Services\Line\ResidentFlexBuilder::class)->invoiceLink($invoice, 'บิล '.$invoice->invoice_no.' '.$event),
+            app(ResidentFlexBuilder::class)->invoiceLink($invoice, 'บิล '.$invoice->invoice_no.' '.$event),
         );
     }
 
@@ -1536,12 +1664,12 @@ class DashboardController extends Controller
 
     public function createOwnerLineLink(): RedirectResponse
     {
-        /** @var \App\Models\User $user */
+        /** @var User $user */
         $user = auth()->user();
         abort_unless($user->canAccessTenantPortal(), 403);
 
-        $link = app(\App\Services\OwnerLineLinkService::class)
-            ->createForUser($user, \App\Models\OwnerLineLink::SCOPE_TENANT);
+        $link = app(OwnerLineLinkService::class)
+            ->createForUser($user, OwnerLineLink::SCOPE_TENANT);
 
         $tenant = app(TenantContext::class)->tenant();
 
@@ -1555,12 +1683,12 @@ class DashboardController extends Controller
 
     public function unlinkOwnerLine(): RedirectResponse
     {
-        /** @var \App\Models\User $user */
+        /** @var User $user */
         $user = auth()->user();
         abort_unless($user->canAccessTenantPortal(), 403);
 
-        app(\App\Services\OwnerLineLinkService::class)
-            ->unlink($user, \App\Models\OwnerLineLink::SCOPE_TENANT);
+        app(OwnerLineLinkService::class)
+            ->unlink($user, OwnerLineLink::SCOPE_TENANT);
 
         return back()->with('status', 'ยกเลิกการผูก LINE ของเจ้าของหอเรียบร้อย');
     }
@@ -1591,13 +1719,13 @@ class DashboardController extends Controller
         }
 
         $payment->loadMissing(['invoice.customer', 'invoice.room']);
-        $message = app(\App\Services\Line\MessageBuilder::class)->ownerPaymentReceived($payment);
+        $message = app(MessageBuilder::class)->ownerPaymentReceived($payment);
 
-        $paidAt = $payment->payment_date instanceof \Illuminate\Support\Carbon
+        $paidAt = $payment->payment_date instanceof Carbon
             ? $payment->payment_date->format('d/m/Y')
-            : \Illuminate\Support\Carbon::parse((string) $payment->payment_date)->format('d/m/Y');
+            : Carbon::parse((string) $payment->payment_date)->format('d/m/Y');
 
-        $flex = app(\App\Services\Line\OwnerFlexBuilder::class)->paymentReceived(
+        $flex = app(OwnerFlexBuilder::class)->paymentReceived(
             $tenant->name,
             [
                 'customer' => (string) ($payment->invoice?->customer?->name ?? '-'),
@@ -1609,7 +1737,7 @@ class DashboardController extends Controller
             route('app.payments'),
         );
 
-        \App\Support\OwnerNotifier::pushLineToOwners(
+        OwnerNotifier::pushLineToOwners(
             $tenant,
             'payment_received',
             $message,

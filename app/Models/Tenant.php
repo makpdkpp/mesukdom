@@ -2,9 +2,10 @@
 
 namespace App\Models;
 
+use Database\Factories\TenantFactory;
 use Illuminate\Contracts\Encryption\DecryptException;
-use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -23,7 +24,7 @@ use Throwable;
  * @property ?string $line_basic_id
  * @property ?int $plan_id
  *
- * @use HasFactory<\Database\Factories\TenantFactory>
+ * @use HasFactory<TenantFactory>
  */
 class Tenant extends Model
 {
@@ -121,7 +122,7 @@ class Tenant extends Model
         }
 
         try {
-            static::$hasDeletedAtColumn = Schema::hasColumn((new static())->getTable(), 'deleted_at');
+            static::$hasDeletedAtColumn = Schema::hasColumn((new static)->getTable(), 'deleted_at');
         } catch (Throwable) {
             static::$hasDeletedAtColumn = false;
         }
@@ -395,7 +396,7 @@ class Tenant extends Model
     }
 
     /**
-     * @param array<int, string> $default
+     * @param  array<int, string>  $default
      * @return list<string>
      */
     private function normalizeNotificationChannels(?string $value, array $default): array
@@ -431,6 +432,27 @@ class Tenant extends Model
         }
 
         return $this->asDateTime($trialEndsAt)->endOfDay()->isPast();
+    }
+
+    public function isRegistrationTrial(): bool
+    {
+        $trialEndsAt = $this->getAttribute('trial_ends_at');
+
+        return $trialEndsAt !== null
+            && $trialEndsAt !== ''
+            && $this->subscription_status !== 'active'
+            && $this->resolvedPlan()?->slug === 'trial';
+    }
+
+    public function isTrialReadOnlyPeriod(): bool
+    {
+        if (! $this->isRegistrationTrial() || ! $this->isTrialExpired()) {
+            return false;
+        }
+
+        $trialEnd = $this->asDateTime($this->getAttribute('trial_ends_at'))->endOfDay();
+
+        return $trialEnd->copy()->addDays(7)->isFuture();
     }
 
     public function hasActiveSubscription(): bool
@@ -488,6 +510,12 @@ class Tenant extends Model
             return false;
         }
 
+        if ($this->isRegistrationTrial()) {
+            $trialEnd = $this->asDateTime($this->getAttribute('trial_ends_at'))->endOfDay();
+
+            return $trialEnd->copy()->addDays(7)->isFuture();
+        }
+
         if ($this->status === 'pending_checkout' && ! $this->hasActivePrepaidAccess()) {
             return false;
         }
@@ -506,6 +534,6 @@ class Tenant extends Model
 
     public function canWrite(): bool
     {
-        return $this->hasPortalAccess();
+        return $this->hasPortalAccess() && ! ($this->isRegistrationTrial() && $this->isTrialExpired());
     }
 }

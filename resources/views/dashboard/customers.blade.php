@@ -199,11 +199,11 @@
                                                 <div class="d-flex align-items-center mb-1">
                                                     <span class="badge badge-secondary mr-2">{{ ['id_card'=>'บัตรประชาชน','profile_photo'=>'รูปถ่าย','contract'=>'สัญญา','other'=>'อื่นๆ'][$doc->document_type] ?? $doc->document_type }}</span>
                                                     @if(!str_ends_with(strtolower($doc->file_path), '.pdf'))
-                                                        <a href="{{ Storage::disk('public')->url($doc->file_path) }}" target="_blank" class="mr-2">
-                                                            <img src="{{ Storage::disk('public')->url($doc->file_path) }}" alt="{{ $doc->original_name }}" style="height:36px;width:36px;object-fit:cover;border-radius:3px;border:1px solid #dee2e6;">
+                                                        <a href="{{ route('app.customers.documents.show', [$customer, $doc]) }}" target="_blank" class="mr-2">
+                                                            <img src="{{ route('app.customers.documents.show', [$customer, $doc]) }}" alt="{{ $doc->original_name }}" style="height:36px;width:36px;object-fit:cover;border-radius:3px;border:1px solid #dee2e6;">
                                                         </a>
                                                     @endif
-                                                    <a href="{{ Storage::disk('public')->url($doc->file_path) }}" target="_blank" class="small mr-2 text-truncate" style="max-width:180px">{{ $doc->original_name }}</a>
+                                                    <a href="{{ route('app.customers.documents.show', [$customer, $doc]) }}" target="_blank" class="small mr-2 text-truncate" style="max-width:180px">{{ $doc->original_name }}</a>
                                                     <form method="POST" action="{{ route('app.customers.documents.destroy', [$customer, $doc]) }}" class="d-inline" onsubmit="return confirm('ลบเอกสารนี้?')">
                                                         @csrf
                                                         @method('DELETE')

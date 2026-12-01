@@ -109,18 +109,37 @@ final class AdminPortalController extends Controller
         return back()->with('status', 'Cost setting deactivated.');
     }
 
-    public function migrate(Request $request): RedirectResponse
+    /**
+     * Web-triggered migrate/rollback is a dev-only convenience. In production, migrations
+     * run from the deploy procedure (docs/plesk-runbook.md), never from the web UI.
+     */
+    private function webMigrationsEnabled(Request $request): bool
     {
-        $token = (string) $request->input('migrate_token', '');
+        return ! app()->isProduction()
+            && (bool) $request->user()?->hasAnyRole(['super_admin'])
+            && (string) config('app.migrate_token', '') !== '';
+    }
+
+    private function authorizeWebMigration(Request $request): void
+    {
+        if (app()->isProduction() || ! $request->user()?->hasAnyRole(['super_admin'])) {
+            abort(403);
+        }
+
         $expected = (string) config('app.migrate_token', '');
 
         if ($expected === '') {
             abort(403, 'Migrations are disabled.');
         }
 
-        if (! hash_equals($expected, $token)) {
+        if (! hash_equals($expected, (string) $request->input('migrate_token', ''))) {
             abort(403, 'Invalid token.');
         }
+    }
+
+    public function migrate(Request $request): RedirectResponse
+    {
+        $this->authorizeWebMigration($request);
 
         try {
             Artisan::call('migrate', ['--force' => true]);
@@ -131,15 +150,20 @@ final class AdminPortalController extends Controller
                 'migrateOutput' => $output,
             ]);
         } catch (Throwable $e) {
+            Log::error('Web migration failed', ['exception' => $e]);
+
             return back()->with([
-                'error' => 'Migration failed: '.class_basename($e).' - '.$e->getMessage(),
-                'migrateOutput' => $e->getTraceAsString(),
+                'error' => 'Migration failed. See the application log.',
             ]);
         }
     }
 
-    public function dbMigration(): View
+    public function dbMigration(Request $request): View
     {
+        abort_unless($request->user()?->hasAnyRole(['super_admin']), 403);
+
+        $webMigrationsEnabled = $this->webMigrationsEnabled($request);
+
         $hasTimestamps = Schema::hasTable('migrations') && Schema::hasColumn('migrations', 'created_at');
 
         $migrationRows = Schema::hasTable('migrations')
@@ -181,6 +205,10 @@ final class AdminPortalController extends Controller
         // Database schema: list of tables with their columns
         $dbSchema = [];
         try {
+            if (app()->isProduction()) {
+                throw new \RuntimeException('Schema listing disabled in production.');
+            }
+
             $tables = DB::select('SHOW TABLES');
             $dbKey  = 'Tables_in_' . DB::getDatabaseName();
             foreach ($tables as $tableRow) {
@@ -205,21 +233,13 @@ final class AdminPortalController extends Controller
             'maxBatch'            => $maxBatch,
             'migrationItems'      => $items,
             'dbSchema'            => $dbSchema,
+            'webMigrationsEnabled' => $webMigrationsEnabled,
         ]);
     }
 
     public function rollback(Request $request): RedirectResponse
     {
-        $token = (string) $request->input('migrate_token', '');
-        $expected = (string) config('app.migrate_token', '');
-
-        if ($expected === '') {
-            abort(403, 'Migrations are disabled.');
-        }
-
-        if (! hash_equals($expected, $token)) {
-            abort(403, 'Invalid token.');
-        }
+        $this->authorizeWebMigration($request);
 
         try {
             Artisan::call('migrate:rollback', ['--force' => true]);
@@ -230,9 +250,10 @@ final class AdminPortalController extends Controller
                 'migrateOutput' => $output,
             ]);
         } catch (Throwable $e) {
+            Log::error('Web rollback failed', ['exception' => $e]);
+
             return back()->with([
-                'error' => 'Rollback failed: '.class_basename($e).' - '.$e->getMessage(),
-                'migrateOutput' => $e->getTraceAsString(),
+                'error' => 'Rollback failed. See the application log.',
             ]);
         }
     }

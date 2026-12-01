@@ -11,7 +11,10 @@ use App\Models\Invoice;
 use App\Models\NotificationLog;
 use App\Models\Room;
 use App\Models\Tenant;
+use App\Services\Line\MessageBuilder;
+use App\Services\Line\OwnerFlexBuilder;
 use App\Services\Line\ResidentFlexBuilder;
+use App\Support\OwnerNotifier;
 use App\Support\TenantContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -26,13 +29,16 @@ final class SendOverdueWarnings extends Command
 
     public function handle(): int
     {
-        Invoice::markDueInvoicesAsOverdue();
-
         $sent = 0;
         $overdueDigestByTenant = [];
 
-        foreach (Tenant::query()->where('status', 'active')->get() as $tenant) {
+        foreach (Tenant::query()->get() as $tenant) {
             app(TenantContext::class)->set($tenant);
+            Invoice::markDueInvoicesAsOverdue();
+
+            if ($tenant->status !== 'active') {
+                continue;
+            }
 
             $days = max(1, (int) ($this->option('days') ?: $tenant->overdueReminderAfterDays()));
             $cutoffDate = now()->subDays($days)->toDateString();
@@ -82,6 +88,7 @@ final class SendOverdueWarnings extends Command
                     if ($channel === 'line') {
                         if (! $customer?->line_user_id) {
                             $this->logSkipped($tenant, 'line', $customer?->name, $message, $invoice->id);
+
                             continue;
                         }
 
@@ -97,12 +104,14 @@ final class SendOverdueWarnings extends Command
                         );
 
                         $sent++;
+
                         continue;
                     }
 
                     $email = trim((string) ($customer?->email ?? ''));
                     if ($email === '') {
                         $this->logSkipped($tenant, 'email', $customer?->name, $message, $invoice->id);
+
                         continue;
                     }
 
@@ -139,14 +148,14 @@ final class SendOverdueWarnings extends Command
             if (! $tenant) {
                 continue;
             }
-            \App\Support\OwnerNotifier::pushLineToOwners(
+            OwnerNotifier::pushLineToOwners(
                 $tenant,
                 'overdue_digest',
-                app(\App\Services\Line\MessageBuilder::class)->ownerOverdueDigest($tenant->name, $entries, route('app.invoices')),
+                app(MessageBuilder::class)->ownerOverdueDigest($tenant->name, $entries, route('app.invoices')),
                 ['count' => $entries->count(), 'day' => today()->toDateString()],
                 null,
                 'overdue_digest:'.today()->toDateString(),
-                app(\App\Services\Line\OwnerFlexBuilder::class)->overdueDigest($tenant->name, $entries, route('app.invoices')),
+                app(OwnerFlexBuilder::class)->overdueDigest($tenant->name, $entries, route('app.invoices')),
             );
         }
 

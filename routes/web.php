@@ -1,14 +1,49 @@
 <?php
 
-use App\Http\Controllers\BroadcastController;
 use App\Http\Controllers\AdminPortalController;
 use App\Http\Controllers\BillingController;
+use App\Http\Controllers\BroadcastController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\PricingController;
 use App\Http\Controllers\ResidentLineLinkController;
 use App\Http\Controllers\ResidentSupportController;
+use App\Models\Building;
+use App\Models\Contract;
+use App\Models\Customer;
+use App\Models\CustomerDocument;
+use App\Models\RepairRequest;
+use App\Models\Room;
 use App\Support\PublicSiteMetrics;
 use Illuminate\Support\Facades\Route;
+
+$bindTenantModel = static function (string $parameter, string $modelClass): void {
+    Route::bind($parameter, static function (string $value) use ($modelClass) {
+        // Signed resident repair links deliberately resolve their customer only in
+        // the controller, after the signed middleware has validated the URL.
+        if (request()->routeIs('resident.line.repair.*')) {
+            return $value;
+        }
+
+        $tenantId = request()->user()?->tenant_id;
+
+        // Do not let a guest or context-free request bind tenant-owned data.
+        if (! $tenantId) {
+            abort(404);
+        }
+
+        return $modelClass::withoutGlobalScope('tenant')
+            ->where('tenant_id', $tenantId)
+            ->whereKey($value)
+            ->firstOrFail();
+    });
+};
+
+$bindTenantModel('building', Building::class);
+$bindTenantModel('room', Room::class);
+$bindTenantModel('customer', Customer::class);
+$bindTenantModel('document', CustomerDocument::class);
+$bindTenantModel('contract', Contract::class);
+$bindTenantModel('repairRequest', RepairRequest::class);
 
 Route::get('/', function (PublicSiteMetrics $metrics) {
     return view('landing', $metrics->landingPayload());
@@ -18,7 +53,7 @@ Route::get('/pricing', [PricingController::class, 'index'])->name('pricing');
 
 Route::redirect('/dashboard', '/app/dashboard')->middleware(['auth', 'verified'])->name('dashboard');
 
-Route::middleware(['auth', 'verified', 'role:owner,staff', 'tenant.active'])->prefix('app')->group(function (): void {
+Route::middleware(['auth', 'verified', 'role:owner', 'tenant.active'])->prefix('app')->group(function (): void {
     Route::get('/billing', [BillingController::class, 'index'])->name('app.billing');
     Route::get('/billing/packages', [BillingController::class, 'packages'])->name('app.billing.packages');
     Route::post('/billing/checkout', [BillingController::class, 'checkout'])->name('app.billing.checkout');
@@ -50,6 +85,7 @@ Route::middleware(['auth', 'verified', 'role:owner,staff', 'tenant.active', 'ten
     Route::post('/customers/{customer}/line-link', [DashboardController::class, 'createCustomerLineLink'])->name('app.customers.line-link.store');
     Route::post('/customers/{customer}/documents', [DashboardController::class, 'uploadCustomerDocument'])->name('app.customers.documents.store');
     Route::delete('/customers/{customer}/documents/{document}', [DashboardController::class, 'destroyCustomerDocument'])->name('app.customers.documents.destroy');
+    Route::get('/customers/{customer}/documents/{document}', [DashboardController::class, 'showCustomerDocument'])->name('app.customers.documents.show');
 
     Route::get('/contracts', [DashboardController::class, 'contracts'])->name('app.contracts');
     Route::post('/contracts', [DashboardController::class, 'storeContract'])->name('app.contracts.store');
@@ -68,7 +104,7 @@ Route::middleware(['auth', 'verified', 'role:owner,staff', 'tenant.active', 'ten
     Route::patch('/payments/{payment}/recheck-slip', [DashboardController::class, 'recheckPaymentSlip'])->middleware('api.monitor')->name('app.payments.recheck-slip');
     Route::patch('/payments/{payment}/approve', [DashboardController::class, 'approvePayment'])->name('app.payments.approve');
     Route::patch('/payments/{payment}/reject', [DashboardController::class, 'rejectPayment'])->name('app.payments.reject');
-    
+
     Route::get('/broadcasts', [BroadcastController::class, 'index'])->name('app.broadcasts');
     Route::post('/broadcasts', [BroadcastController::class, 'store'])->name('app.broadcasts.store');
     Route::get('/line-activity', [DashboardController::class, 'lineActivity'])->name('app.line-activity');
@@ -123,11 +159,11 @@ Route::middleware(['auth', 'verified', 'role:super_admin,support_admin'])->prefi
     Route::patch('/tenants/{tenant}/unsuspend', [DashboardController::class, 'unsuspendTenant'])->name('admin.tenants.unsuspend');
 });
 Route::middleware('signed')->group(function (): void {
-    Route::get('/resident/invoices/{invoice:public_id}', [DashboardController::class, 'residentInvoice'])->name('resident.invoice');
-    Route::get('/resident/invoices/{invoice:public_id}/payments/{payment}/receipt', [DashboardController::class, 'residentDownloadReceipt'])->name('resident.invoice.receipt');
+    Route::get('/resident/invoices/{invoice}', [DashboardController::class, 'residentInvoice'])->name('resident.invoice');
+    Route::post('/resident/invoices/{invoice}/pay-slip', [DashboardController::class, 'residentPaySlip'])->middleware(['api.monitor', 'throttle:resident-slip'])->name('resident.invoice.pay-slip');
+    Route::get('/resident/invoices/{invoice}/payments/{payment}/receipt', [DashboardController::class, 'residentDownloadReceipt'])->name('resident.invoice.receipt');
     Route::get('/resident/line/link/{tenant}', [ResidentLineLinkController::class, 'create'])->name('resident.line.link.create');
     Route::post('/resident/line/link/{tenant}', [ResidentLineLinkController::class, 'store'])->name('resident.line.link.store');
     Route::get('/resident/line/repair/{customer}', [ResidentSupportController::class, 'createRepairRequest'])->name('resident.line.repair.create');
     Route::post('/resident/line/repair/{customer}', [ResidentSupportController::class, 'storeRepairRequest'])->name('resident.line.repair.store');
 });
-Route::post('/resident/invoices/{invoice:public_id}/pay-slip', [DashboardController::class, 'residentPaySlip'])->middleware('api.monitor')->name('resident.invoice.pay-slip');

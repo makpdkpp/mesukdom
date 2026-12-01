@@ -6,14 +6,16 @@ namespace App\Http\Controllers;
 
 use App\Models\Customer;
 use App\Models\RepairRequest;
+use App\Support\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class ResidentSupportController extends Controller
 {
-    public function createRepairRequest(Customer $customer): View
+    public function createRepairRequest(int $customer): View
     {
+        $customer = $this->resolveSignedCustomer($customer);
         abort_if($customer->tenant?->status === 'suspended', 403, 'This service is currently unavailable.');
 
         $customer->loadMissing('room', 'tenant');
@@ -23,8 +25,9 @@ class ResidentSupportController extends Controller
         ]);
     }
 
-    public function storeRepairRequest(Request $request, Customer $customer): RedirectResponse
+    public function storeRepairRequest(Request $request, int $customer): RedirectResponse
     {
+        $customer = $this->resolveSignedCustomer($customer);
         abort_if($customer->tenant?->status === 'suspended', 403, 'This service is currently unavailable.');
 
         $validated = $request->validate([
@@ -44,5 +47,14 @@ class ResidentSupportController extends Controller
         ]);
 
         return back()->with('status', 'ส่งคำขอแจ้งซ่อมเรียบร้อยแล้ว เจ้าของหอจะติดต่อกลับโดยเร็วที่สุด');
+    }
+
+    private function resolveSignedCustomer(int $customerId): Customer
+    {
+        // The signed middleware validates this public link before this explicit lookup.
+        $customer = Customer::withoutGlobalScope('tenant')->findOrFail($customerId);
+        app(TenantContext::class)->set($customer->tenant);
+
+        return $customer;
     }
 }

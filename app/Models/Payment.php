@@ -10,9 +10,19 @@ class Payment extends Model
 {
     use BelongsToTenant;
 
+    protected static function booted(): void
+    {
+        static::saving(function (Payment $payment): void {
+            $payment->active_invoice_id = in_array($payment->status, ['pending', 'approved'], true)
+                ? $payment->invoice_id
+                : null;
+        });
+    }
+
     protected $fillable = [
         'tenant_id',
         'invoice_id',
+        'active_invoice_id',
         'amount',
         'payment_date',
         'method',

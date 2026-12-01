@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\LineMessage;
 use App\Models\Room;
 use App\Models\Tenant;
+use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\URL;
@@ -55,6 +56,7 @@ class LineRichMenuTest extends TestCase
 
         $response->assertOk();
 
+        app(TenantContext::class)->set($tenant);
         $lineMessage = LineMessage::query()
             ->where('tenant_id', $tenant->id)
             ->where('direction', 'outbound')
@@ -127,6 +129,7 @@ class LineRichMenuTest extends TestCase
  
          $response->assertOk();
 
+        app(TenantContext::class)->set($tenant);
         $lineMessage = LineMessage::query()
             ->where('tenant_id', $tenant->id)
             ->where('direction', 'outbound')

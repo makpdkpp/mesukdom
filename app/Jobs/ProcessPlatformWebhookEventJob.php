@@ -6,6 +6,7 @@ namespace App\Jobs;
 
 use App\Models\NotificationLog;
 use App\Services\Line\PlatformLineWebhookHandler;
+use App\Support\TenantContext;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -27,11 +28,11 @@ final class ProcessPlatformWebhookEventJob implements ShouldQueue
         $this->onQueue((string) config('queue.line.queue', 'line'));
     }
 
-    public function handle(PlatformLineWebhookHandler $handler): void
+    public function handle(PlatformLineWebhookHandler $handler, TenantContext $tenantContext): void
     {
         $result = $handler->handle($this->event);
 
-        NotificationLog::query()->create([
+        $tenantContext->runTenantlessWrite(fn () => NotificationLog::query()->create([
             'tenant_id' => null,
             'channel' => 'line:platform',
             'event' => (string) data_get($this->event, 'type', 'unknown'),
@@ -39,6 +40,6 @@ final class ProcessPlatformWebhookEventJob implements ShouldQueue
             'message' => $result['message'],
             'status' => $result['status'],
             'payload' => array_merge(['event' => $this->event], $result['payload']),
-        ]);
+        ]));
     }
 }
