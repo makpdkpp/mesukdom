@@ -2,11 +2,11 @@
 
 use App\Console\Commands\ExpireContracts;
 use App\Console\Commands\GenerateMonthlyInvoices;
-use App\Console\Commands\SendInvoiceLinks;
-use App\Console\Commands\SendTrialExpiryReminders;
 use App\Console\Commands\SendContractExpiryReminders;
+use App\Console\Commands\SendInvoiceLinks;
 use App\Console\Commands\SendOverdueWarnings;
 use App\Console\Commands\SendPaymentReminders;
+use App\Console\Commands\SendTrialExpiryReminders;
 use App\Console\Commands\SendUtilityFeeEntryReminders;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -41,4 +41,6 @@ Schedule::command(SendContractExpiryReminders::class, ['--days=7'])->dailyAt('08
 Schedule::command(ExpireContracts::class)->dailyAt('07:00')->withoutOverlapping();
 
 // Notify tenant owners when trial is about to expire (3 days out) — runs every morning at 08:45
-Schedule::command(SendTrialExpiryReminders::class, ['--days=3'])->dailyAt('08:45')->withoutOverlapping();
+Schedule::command(SendTrialExpiryReminders::class, [
+    '--days' => config('saas.trial_reminder_days'),
+])->dailyAt('08:45')->withoutOverlapping();

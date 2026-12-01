@@ -100,7 +100,12 @@ class RegistrationTest extends TestCase
         $this->assertSame($plan->id, $tenant->plan_id);
         $this->assertSame('trial', $tenant->plan);
         $this->assertSame('active', $tenant->status);
+        $this->assertSame(180, config('saas.trial_days'));
         $this->assertNotNull($tenant->trial_ends_at);
+        $this->assertSame(
+            now()->addDays((int) config('saas.trial_days'))->toDateString(),
+            $tenant->trial_ends_at->toDateString(),
+        );
         $this->assertDatabaseHas('users', [
             'tenant_id' => $tenant->id,
             'email' => 'test@example.com',

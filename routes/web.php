@@ -53,13 +53,16 @@ Route::get('/pricing', [PricingController::class, 'index'])->name('pricing');
 
 Route::redirect('/dashboard', '/app/dashboard')->middleware(['auth', 'verified'])->name('dashboard');
 
-Route::middleware(['auth', 'verified', 'role:owner', 'tenant.active'])->prefix('app')->group(function (): void {
+Route::middleware(['auth', 'verified', 'role:owner,staff', 'tenant.active'])->prefix('app')->group(function (): void {
     Route::get('/billing', [BillingController::class, 'index'])->name('app.billing');
     Route::get('/billing/packages', [BillingController::class, 'packages'])->name('app.billing.packages');
-    Route::post('/billing/checkout', [BillingController::class, 'checkout'])->name('app.billing.checkout');
     Route::post('/billing/invoices/sync', [BillingController::class, 'syncInvoices'])->name('app.billing.invoices.sync');
-    Route::get('/billing/success', [BillingController::class, 'success'])->name('app.billing.success');
     Route::get('/billing/cancel', [BillingController::class, 'cancel'])->name('app.billing.cancel');
+});
+
+Route::middleware(['auth', 'verified', 'role:owner', 'tenant.active'])->prefix('app')->group(function (): void {
+    Route::post('/billing/checkout', [BillingController::class, 'checkout'])->name('app.billing.checkout');
+    Route::get('/billing/success', [BillingController::class, 'success'])->name('app.billing.success');
     Route::post('/billing/portal', [BillingController::class, 'portal'])->name('app.billing.portal');
 });
 

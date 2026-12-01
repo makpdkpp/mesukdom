@@ -72,7 +72,9 @@ class CreateNewUser implements CreatesNewUsers
                 'plan' => $plan->slug,
                 'status' => $isTrialPlan ? 'active' : 'pending_checkout',
                 'subscription_status' => $isTrialPlan ? 'trialing' : 'incomplete',
-                'trial_ends_at' => $isTrialPlan ? now()->addDays(14) : null,
+                'trial_ends_at' => $isTrialPlan
+                    ? now()->addDays((int) config('saas.trial_days'))
+                    : null,
                 'subscribed_room_limit' => $plan->usesCustomRoomPricing() ? $selectedRoomCount : null,
                 'subscribed_slipok_enabled' => $plan->usesCustomRoomPricing() ? $slipOkAddonEnabled : false,
                 'subscribed_slipok_monthly_limit' => $plan->usesCustomRoomPricing() && $slipOkAddonEnabled

@@ -6,7 +6,7 @@
 ## 1. สร้าง staging บน Plesk
 | # | ขั้นตอน | สถานะ |
 |---|---|---|
-| 1.1 | สร้าง subdomain แยก (เช่น staging.<โดเมน>) เป็น subscription/โฟลเดอร์แยกจาก production | ต้องถาม hosting (แพ็กเกจให้สร้างได้ไหม) |
+| 1.1 | สร้าง subdomain แยก (demo.meesukdome.com) เป็น subscription/โฟลเดอร์แยกจาก production | ต้องถาม hosting (แพ็กเกจให้สร้างได้ไหม) |
 | 1.2 | Document root = `<โฟลเดอร์>/public` เท่านั้น | ต้องถาม hosting; ตรวจเอง: เปิด /.env, /vendor/, /storage/logs/laravel.log ต้องได้ 403/404 |
 | 1.3 | PHP >= 8.3 (composer.json `^8.3`; dev ใช้ 8.3.30) | ต้องถาม hosting ว่าเลือกเวอร์ชันได้ |
 | 1.4 | SSL ใบรับรอง (Let's Encrypt) + redirect http→https | ต้องถาม hosting; ตรวจเอง: เปิด https ได้ใบรับรองถูก |
@@ -20,7 +20,7 @@
 | APP_ENV | `staging` (หรือ `production` ถ้าต้องการพฤติกรรมเหมือนจริง) | หมายเหตุ: ปุ่ม migrate บนเว็บถูกปิดเมื่อ APP_ENV=production |
 | APP_DEBUG | `false` | |
 | APP_KEY | สร้างใหม่ (`php artisan key:generate`) ห้ามใช้ซ้ำกับ production | |
-| APP_URL | https://staging.<โดเมน> | ใช้สร้าง signed URL ของ resident/webhook |
+| APP_URL | https://demo.meesukdome.com | ใช้สร้าง signed URL ของ resident/webhook |
 | APP_TIMEZONE | Asia/Bangkok (default ใน config/app.php) | [ยืนยันแล้ว] ต้องถาม hosting ว่า server TZ/ cron ตรงกัน |
 | DB_CONNECTION/HOST/PORT/DATABASE/USERNAME/PASSWORD | mysql + DB staging ใหม่ | |
 | SESSION_DRIVER / CACHE_STORE / QUEUE_CONNECTION | ค่าที่ hosting รองรับ (database ถ้าไม่มี Redis) | ต้องถาม hosting เรื่อง Redis |
@@ -59,7 +59,7 @@
 | Backup/restore ของ staging DB+storage | Plesk Backup Manager; ทดสอบ restore ลง DB อื่น | ต้องถาม hosting (นโยบาย/ที่เก็บ/RPO-RTO) |
 
 ## 5. Deploy ไป staging และ rollback (ทำเมื่อเลขายืนยันเท่านั้น)
-1. ยืนยันกับเลขาว่าอนุมัติ deploy staging; จด commit/tag ที่ deploy (ควรเป็น tag/commit ที่ QA ผ่าน phpunit บน dev)
+1. ยืนยันกับเลขาว่าอนุมัติ deploy staging; deploy จาก branch `pilot-readiness-fixes` (ยังไม่ merge เข้า main) และจด commit ที่ deploy (ควรเป็น tag/commit ที่ QA ผ่าน phpunit บน dev)
 2. สำรอง DB และ storage ของ staging (ถ้ามีข้อมูล) ก่อนเปลี่ยน
 3. ดึงโค้ด: `composer install --no-dev --optimize-autoloader`; assets: อัปโหลด build หรือ `npm ci && npm run build`
 4. ตั้ง env ตาม §2 (ไม่ commit/ไม่ส่งในแชต)

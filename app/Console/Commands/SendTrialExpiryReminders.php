@@ -15,13 +15,13 @@ use Illuminate\Support\Facades\Mail;
 final class SendTrialExpiryReminders extends Command
 {
     protected $signature = 'tenants:send-trial-expiry-reminders
-                            {--days=3 : Send reminders for trials ending in this many days}';
+                            {--days= : Send reminders for trials ending in this many days}';
 
     protected $description = 'Send email reminders to tenant owners when trial is about to expire';
 
     public function handle(): int
     {
-        $days = max(0, (int) $this->option('days'));
+        $days = max(0, (int) ($this->option('days') ?? config('saas.trial_reminder_days')));
         $targetDate = now()->addDays($days)->toDateString();
 
         $this->info("Sending trial expiry reminders for trials ending on {$targetDate} (in {$days} days)…");

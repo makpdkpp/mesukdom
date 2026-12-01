@@ -4,21 +4,22 @@ namespace Tests\Feature;
 
 use App\Console\Commands\ExpireContracts;
 use App\Console\Commands\GenerateMonthlyInvoices;
-use App\Console\Commands\SendInvoiceLinks;
 use App\Console\Commands\SendContractExpiryReminders;
+use App\Console\Commands\SendInvoiceLinks;
 use App\Console\Commands\SendOverdueWarnings;
 use App\Console\Commands\SendPaymentReminders;
+use App\Console\Commands\SendTrialExpiryReminders;
 use App\Console\Commands\SendUtilityFeeEntryReminders;
 use App\Mail\InvoiceLinkNotification;
+use App\Mail\TrialExpiryReminder;
 use App\Mail\UtilityFeeEntryReminder;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Invoice;
-use App\Models\NotificationLog;
 use App\Models\Room;
 use App\Models\Tenant;
-use App\Models\UtilityRecord;
 use App\Models\User;
+use App\Models\UtilityRecord;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -285,6 +286,39 @@ class SchedulerTest extends TestCase
         $this->assertDatabaseMissing('notification_logs', [
             'tenant_id' => $tenant->id,
             'event' => 'reminder_sent',
+        ]);
+    }
+
+    public function test_trial_expiry_reminder_is_sent_three_days_before_configured_trial_end(): void
+    {
+        Mail::fake();
+        Carbon::setTestNow('2026-01-01 09:00:00');
+
+        $trialEndsAt = now()->addDays((int) config('saas.trial_days'))->toDateString();
+        $tenant = Tenant::create([
+            'name' => 'Long Trial Reminder Dorm',
+            'domain' => 'long-trial-reminder.local',
+            'plan' => 'trial',
+            'status' => 'active',
+            'trial_ends_at' => $trialEndsAt,
+        ]);
+        $owner = User::factory()->create([
+            'tenant_id' => $tenant->id,
+            'role' => 'owner',
+            'email' => 'long-trial-owner@example.test',
+        ]);
+
+        $reminderDays = (int) config('saas.trial_reminder_days');
+        Carbon::setTestNow(Carbon::parse($trialEndsAt)->subDays($reminderDays)->setTime(8, 45));
+
+        $this->artisan(SendTrialExpiryReminders::class)->assertSuccessful();
+
+        Mail::assertSent(TrialExpiryReminder::class, fn (TrialExpiryReminder $mail): bool => $mail->hasTo($owner->email));
+        $this->assertDatabaseHas('notification_logs', [
+            'tenant_id' => $tenant->id,
+            'event' => 'trial_expiry_reminder_sent',
+            'target' => $owner->email,
+            'status' => 'sent',
         ]);
     }
 
