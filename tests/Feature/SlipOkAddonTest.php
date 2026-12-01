@@ -216,7 +216,7 @@ final class SlipOkAddonTest extends TestCase
             'due_date' => now()->addDays(7)->toDateString(),
         ]);
 
-        $response = $this->post(route('resident.invoice.pay-slip', $invoice->public_id), [
+        $response = $this->post($invoice->signedResidentPaySlipUrl(), [
             'amount' => 5200,
             'payment_date' => now()->toDateString(),
             'slip' => UploadedFile::fake()->image('slip.jpg', 400, 300),
@@ -402,7 +402,7 @@ final class SlipOkAddonTest extends TestCase
             'due_date' => now()->addDays(7)->toDateString(),
         ]);
 
-        $response = $this->post(route('resident.invoice.pay-slip', $invoice->public_id), [
+        $response = $this->post($invoice->signedResidentPaySlipUrl(), [
             'amount' => 5200,
             'payment_date' => now()->toDateString(),
             'slip' => UploadedFile::fake()->image('slip.jpg', 400, 300),
@@ -491,7 +491,7 @@ final class SlipOkAddonTest extends TestCase
             'due_date' => now()->addDays(7)->toDateString(),
         ]);
 
-        $this->post(route('resident.invoice.pay-slip', $invoice->public_id), [
+        $this->post($invoice->signedResidentPaySlipUrl(), [
             'amount' => 5200,
             'payment_date' => now()->toDateString(),
             'slip' => UploadedFile::fake()->image('first-slip.jpg', 400, 300),
@@ -499,7 +499,7 @@ final class SlipOkAddonTest extends TestCase
 
         $firstPayment = Payment::withoutGlobalScopes()->where('invoice_id', $invoice->id)->firstOrFail();
 
-        $this->post(route('resident.invoice.pay-slip', $invoice->public_id), [
+        $this->post($invoice->signedResidentPaySlipUrl(), [
             'amount' => 5200,
             'payment_date' => now()->toDateString(),
             'slip' => UploadedFile::fake()->image('second-slip.jpg', 400, 300),
@@ -602,7 +602,7 @@ final class SlipOkAddonTest extends TestCase
             'due_date' => now()->addDays(7)->toDateString(),
         ]);
 
-        $response = $this->post(route('resident.invoice.pay-slip', $invoice->public_id), [
+        $response = $this->post($invoice->signedResidentPaySlipUrl(), [
             'amount' => 5200,
             'payment_date' => now()->toDateString(),
             'slip' => UploadedFile::fake()->image('slip.jpg', 400, 300),
@@ -705,7 +705,7 @@ final class SlipOkAddonTest extends TestCase
             'status' => 'verified',
         ]);
 
-        $response = $this->post(route('resident.invoice.pay-slip', $invoice->public_id), [
+        $response = $this->post($invoice->signedResidentPaySlipUrl(), [
             'amount' => 4600,
             'payment_date' => now()->toDateString(),
             'slip' => UploadedFile::fake()->image('slip.jpg', 400, 300),
@@ -808,7 +808,7 @@ final class SlipOkAddonTest extends TestCase
             'due_date' => now()->addDays(7)->toDateString(),
         ]);
 
-        $response = $this->post(route('resident.invoice.pay-slip', $invoice->public_id), [
+        $response = $this->post($invoice->signedResidentPaySlipUrl(), [
             'amount' => 5200,
             'payment_date' => now()->toDateString(),
             'slip' => UploadedFile::fake()->image('slip.jpg', 400, 300),
@@ -969,7 +969,7 @@ final class SlipOkAddonTest extends TestCase
             'due_date' => now()->addDays(7)->toDateString(),
         ]);
 
-        $response = $this->post(route('resident.invoice.pay-slip', $invoiceB->public_id), [
+        $response = $this->post($invoiceB->signedResidentPaySlipUrl(), [
             'amount' => 5200,
             'payment_date' => now()->toDateString(),
             'slip' => UploadedFile::fake()->image('slip.jpg', 400, 300),

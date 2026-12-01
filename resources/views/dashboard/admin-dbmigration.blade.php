@@ -63,7 +63,14 @@
             </div>
         </div>
 
+        @unless($webMigrationsEnabled ?? false)
+            <div class="alert alert-info">
+                การ migrate/rollback ผ่านหน้าเว็บถูกปิด — ให้รันขั้นตอน deploy ตาม <code>docs/plesk-runbook.md</code> (หน้านี้แสดงสถานะแบบอ่านอย่างเดียว)
+            </div>
+        @endunless
+
         <div class="d-flex flex-wrap mb-3 align-items-end" style="gap:10px;">
+            @if($webMigrationsEnabled ?? false)
             <form method="POST" action="{{ route('admin.maintenance.migrate') }}" class="d-flex flex-wrap align-items-end" style="gap:8px;">
                 @csrf
                 <div>
@@ -85,14 +92,17 @@
                     <i class="fas fa-undo mr-1"></i> Rollback Last Batch
                 </button>
             </form>
+            @endif
 
             <a href="{{ route('admin.dbmigration') }}" class="btn btn-sm btn-secondary align-self-end">
                 <i class="fas fa-sync-alt mr-1"></i> Refresh Status
             </a>
 
+            @if(! empty($dbSchema))
             <button type="button" class="btn btn-sm btn-info align-self-end" data-toggle="collapse" data-target="#schemaSection" aria-expanded="false">
                 <i class="fas fa-table mr-1"></i> View Database Schema
             </button>
+            @endif
         </div>
 
         @if(session('migrateOutput'))

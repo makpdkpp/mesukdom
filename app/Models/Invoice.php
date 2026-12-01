@@ -22,6 +22,7 @@ class Invoice extends Model
         'room_id',
         'public_id',
         'invoice_no',
+        'billing_month',
         'room_fee',
         'total_amount',
         'water_fee',
@@ -62,6 +63,11 @@ class Invoice extends Model
     public function signedResidentUrl(): string
     {
         return URL::signedRoute('resident.invoice', ['invoice' => $this->public_id]);
+    }
+
+    public function signedResidentPaySlipUrl(): string
+    {
+        return URL::signedRoute('resident.invoice.pay-slip', ['invoice' => $this->public_id]);
     }
 
     public function contract(): BelongsTo

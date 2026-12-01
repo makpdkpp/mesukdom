@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Models\Customer;
 use App\Models\CustomerLineLink;
 use App\Models\Tenant;
+use App\Support\TenantContext;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -16,6 +17,8 @@ final class ResidentLineLinkController extends Controller
 {
     public function create(Request $request, Tenant $tenant): View
     {
+        app(TenantContext::class)->set($tenant);
+
         return view('resident.line-link', [
             'tenant' => $tenant,
             'lineUserId' => (string) $request->query('line_user_id', ''),
@@ -26,6 +29,8 @@ final class ResidentLineLinkController extends Controller
 
     public function store(Request $request, Tenant $tenant): View|RedirectResponse
     {
+        app(TenantContext::class)->set($tenant);
+
         $validated = $request->validate([
             'link_token' => ['required', 'string', 'size:6', 'regex:/^[A-Z0-9]+$/'],
         ]);

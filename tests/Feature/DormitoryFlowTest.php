@@ -15,6 +15,7 @@ use App\Models\Tenant;
 use App\Models\UtilityRecord;
 use App\Models\User;
 use App\Mail\PaymentNotification;
+use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Http\UploadedFile;
@@ -990,6 +991,7 @@ class DormitoryFlowTest extends TestCase
             ]);
 
         $invoiceResponse->assertRedirect();
+        app(TenantContext::class)->set($tenant);
         $invoice = \App\Models\Invoice::query()->firstOrFail();
         $this->assertSame('5100.00', number_format((float) $invoice->total_amount, 2, '.', ''));
 
@@ -1160,6 +1162,7 @@ class DormitoryFlowTest extends TestCase
 
         $response->assertRedirect();
 
+        app(TenantContext::class)->set($tenant);
         $invoice = Invoice::query()->firstOrFail();
 
         $this->assertSame($customer->id, (int) $invoice->customer_id);
@@ -1275,6 +1278,20 @@ class DormitoryFlowTest extends TestCase
             'status' => 'approved',
         ]);
 
+        $pendingInvoiceA = Invoice::create([
+            'tenant_id' => $tenantA->id,
+            'contract_id' => $contractA->id,
+            'customer_id' => $customerA->id,
+            'room_id' => $roomA->id,
+            'billing_month' => now()->subMonths(2)->format('Y-m'),
+            'total_amount' => 1111,
+            'water_fee' => 0,
+            'electricity_fee' => 0,
+            'service_fee' => 0,
+            'status' => 'sent',
+            'due_date' => now()->subMonths(2)->endOfMonth()->toDateString(),
+        ]);
+
         Payment::withoutGlobalScopes()->create([
             'tenant_id' => $tenantB->id,
             'invoice_id' => $invoiceB->id,
@@ -1286,7 +1303,7 @@ class DormitoryFlowTest extends TestCase
 
         Payment::create([
             'tenant_id' => $tenantA->id,
-            'invoice_id' => $invoiceA->id,
+            'invoice_id' => $pendingInvoiceA->id,
             'amount' => 1111,
             'payment_date' => now()->subMonths(2)->toDateString(),
             'method' => 'manual',
@@ -2301,7 +2318,7 @@ class DormitoryFlowTest extends TestCase
         $slip = UploadedFile::fake()->image('slip.jpg', 400, 300);
 
         $response = $this->post(
-            route('resident.invoice.pay-slip', $invoice->public_id),
+            $invoice->signedResidentPaySlipUrl(),
             [
                 'amount' => 5200,
                 'payment_date' => now()->toDateString(),
@@ -2373,7 +2390,7 @@ class DormitoryFlowTest extends TestCase
         $slip = UploadedFile::fake()->image('slip2.jpg', 400, 300);
 
         $response = $this->post(
-            route('resident.invoice.pay-slip', $invoice->public_id),
+            $invoice->signedResidentPaySlipUrl(),
             [
                 'amount' => 5300,
                 'payment_date' => now()->toDateString(),
@@ -2733,6 +2750,7 @@ class DormitoryFlowTest extends TestCase
             'event' => 'invoice_created',
         ]);
 
+        app(TenantContext::class)->set($tenant);
         $log = \App\Models\NotificationLog::where('tenant_id', $tenant->id)->where('event', 'invoice_created')->latest()->first();
         $this->assertStringContainsString('signature=', $log->message);
     }

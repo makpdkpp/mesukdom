@@ -3,10 +3,11 @@
 namespace App\Models\Concerns;
 
 use App\Models\Tenant;
-use Illuminate\Database\Eloquent\Model;
 use App\Support\TenantContext;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use LogicException;
 
 /**
  * @mixin Model
@@ -16,17 +17,26 @@ trait BelongsToTenant
     public static function bootBelongsToTenant(): void
     {
         static::creating(function (Model $model): void {
-            if (blank($model->tenant_id) && app(TenantContext::class)->id()) {
-                $model->tenant_id = app(TenantContext::class)->id();
+            $tenantId = app(TenantContext::class)->id();
+
+            if ($tenantId !== null) {
+                $model->tenant_id = $tenantId;
+            } elseif (blank($model->tenant_id) && ! app(TenantContext::class)->allowsTenantlessWrites()) {
+                throw new LogicException('Cannot create tenant-owned records without an active tenant context.');
             }
         });
 
         static::addGlobalScope('tenant', function (Builder $builder): void {
             $tenantId = app(TenantContext::class)->id();
 
-            if ($tenantId) {
-                $builder->where($builder->qualifyColumn('tenant_id'), $tenantId);
+            if ($tenantId === null) {
+                // Tenant owned data is never visible until a tenant is explicitly selected.
+                $builder->whereRaw('1 = 0');
+
+                return;
             }
+
+            $builder->where($builder->qualifyColumn('tenant_id'), $tenantId);
         });
     }
 

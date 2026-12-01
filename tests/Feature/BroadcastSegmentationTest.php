@@ -10,6 +10,7 @@ use App\Models\Customer;
 use App\Models\Room;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Support\TenantContext;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -60,6 +61,7 @@ class BroadcastSegmentationTest extends TestCase
             'recipient_count' => 2,
         ]);
 
+        app(TenantContext::class)->set($tenant);
         $this->assertSame(2, NotificationLog::query()->where('tenant_id', $tenant->id)->where('event', 'broadcast_sent')->count());
     }
 
@@ -100,6 +102,7 @@ class BroadcastSegmentationTest extends TestCase
                 'message' => 'Tower A elevator maintenance',
             ])->assertRedirect();
 
+        app(TenantContext::class)->set($tenant);
         $broadcast = BroadcastMessage::query()->latest('id')->firstOrFail();
 
         $this->assertSame('building', $broadcast->scope);
@@ -183,6 +186,7 @@ class BroadcastSegmentationTest extends TestCase
             'recipient_count' => 1,
         ]);
 
+        app(TenantContext::class)->set($tenant);
         $logs = NotificationLog::query()
             ->where('tenant_id', $tenant->id)
             ->where('event', 'broadcast_sent')

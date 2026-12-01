@@ -75,7 +75,7 @@
                     @if(session('error'))
                         <div class="alert alert-danger">{{ session('error') }}</div>
                     @endif
-                    <form method="POST" action="{{ route('resident.invoice.pay-slip', $invoice->public_id) }}" enctype="multipart/form-data">
+                    <form method="POST" action="{{ $invoice->signedResidentPaySlipUrl() }}" enctype="multipart/form-data">
                         @csrf
                         <div class="form-group">
                             <label>Amount Paid (THB)</label>

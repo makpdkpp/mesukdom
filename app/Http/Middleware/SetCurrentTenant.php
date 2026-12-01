@@ -14,22 +14,27 @@ class SetCurrentTenant
 {
     public function handle(Request $request, Closure $next): Response
     {
+        // Clear any tenant retained by a long-lived application worker before resolving this request.
+        app(TenantContext::class)->set(null);
+
         if (! Schema::hasTable('tenants')) {
             return $next($request);
         }
 
         $hasDeletedAtColumn = Schema::hasColumn('tenants', 'deleted_at');
 
-        $tenantId = $request->user()?->tenant_id
-            ?: ($request->integer('tenant') ?: (int) $request->session()->get('tenant_id'));
+        $sessionTenantId = $request->hasSession() ? (int) $request->session()->get('tenant_id') : 0;
+        $user = $request->user();
+        $tenantId = $user?->tenant_id;
+        if (! $tenantId && $user?->canAccessAdminPortal()) {
+            $tenantId = $request->integer('tenant') ?: $sessionTenantId;
+        }
 
         $tenantQuery = $hasDeletedAtColumn
             ? Tenant::query()
             : Tenant::query()->withoutGlobalScopes();
 
-        $tenant = $tenantId
-            ? (clone $tenantQuery)->find($tenantId)
-            : (clone $tenantQuery)->orderBy('id')->first();
+        $tenant = $tenantId ? (clone $tenantQuery)->find($tenantId) : null;
 
         if (! $tenant && $request->hasSession() && $request->session()->has('tenant_id')) {
             $request->session()->forget('tenant_id');

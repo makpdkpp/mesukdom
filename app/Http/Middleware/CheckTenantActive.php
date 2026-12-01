@@ -27,9 +27,17 @@ class CheckTenantActive
             abort(403, 'Your account has been suspended. Please contact support.');
         }
 
-        if ($tenant && $tenant->status === 'pending_checkout' && ! $tenant->hasPortalAccess() && ! $request->routeIs('app.billing*')) {
+        $needsBillingOnly = $tenant && ! $tenant->hasPortalAccess() && (
+            $tenant->status === 'pending_checkout' || $tenant->isRegistrationTrial()
+        );
+
+        if ($needsBillingOnly && ! $request->routeIs('app.billing*')) {
+            $warning = $tenant->status === 'pending_checkout'
+                ? 'Please complete checkout to activate your package.'
+                : 'Your trial access has ended. Please choose a plan to continue.';
+
             return redirect()->route('app.billing')
-                ->with('warning', 'Please complete checkout to activate your package.');
+                ->with('warning', $warning);
         }
 
         return $next($request);

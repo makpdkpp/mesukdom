@@ -14,7 +14,7 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        $this->app->singleton(TenantContext::class, fn () => new TenantContext());
+        $this->app->scoped(TenantContext::class, fn () => new TenantContext);
     }
 
     public function boot(): void
@@ -30,6 +30,11 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('stripe-webhook', function (Request $request): Limit {
             return Limit::perMinute($this->rateLimitValue(config('services.stripe.webhook_rate_limit'), 60))
                 ->by((string) $request->ip());
+        });
+
+        RateLimiter::for('resident-slip', function (Request $request): Limit {
+            return Limit::perMinute(5)
+                ->by((string) $request->ip().'|'.(string) $request->route('invoice'));
         });
     }
 

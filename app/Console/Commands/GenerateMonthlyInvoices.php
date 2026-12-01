@@ -8,6 +8,9 @@ use App\Models\Contract;
 use App\Models\Invoice;
 use App\Models\Tenant;
 use App\Models\UtilityRecord;
+use App\Services\Line\MessageBuilder;
+use App\Services\Line\OwnerFlexBuilder;
+use App\Support\OwnerNotifier;
 use App\Support\TenantContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -59,22 +62,40 @@ final class GenerateMonthlyInvoices extends Command
                 ->get();
 
             foreach ($contracts as $contract) {
-                $utilityRecord = UtilityRecord::query()
-                    ->where('contract_id', $contract->id)
-                    ->where('billing_month', $month->format('Y-m'))
-                    ->first();
-
                 $alreadyExists = Invoice::withoutGlobalScopes()
                     ->where('tenant_id', $tenant->id)
                     ->where('contract_id', $contract->id)
-                    ->whereYear('created_at', $month->year)
-                    ->whereMonth('created_at', $month->month)
+                    ->where(function ($query) use ($month): void {
+                        $query->where('billing_month', $month->format('Y-m'))
+                            ->orWhere(function ($legacy) use ($month): void {
+                                $legacy->whereNull('billing_month')
+                                    ->whereBetween('due_date', [
+                                        $month->copy()->startOfMonth()->toDateString(),
+                                        $month->copy()->endOfMonth()->toDateString(),
+                                    ])
+                                    ->where(function ($late) {
+                                        $late->whereColumn('issued_at', '>', 'due_date')
+                                            ->orWhereColumn('created_at', '>', 'due_date');
+                                    });
+                            })
+                            ->orWhere(function ($legacy) use ($month): void {
+                                $legacy->whereNull('billing_month')
+                                    ->whereYear('created_at', $month->year)
+                                    ->whereMonth('created_at', $month->month);
+                            });
+                    })
                     ->exists();
 
                 if ($alreadyExists) {
                     $skipped++;
+
                     continue;
                 }
+
+                $utilityRecord = UtilityRecord::query()
+                    ->where('contract_id', $contract->id)
+                    ->where('billing_month', $month->format('Y-m'))
+                    ->first();
 
                 $roomFee = $this->resolveRoomFee($contract);
                 $waterFee = (float) ($utilityRecord?->water_units ?? 0) * $tenant->defaultWaterFeeAmount();
@@ -84,19 +105,30 @@ final class GenerateMonthlyInvoices extends Command
                 $dueDate = $this->resolveDueDate($tenant, $month);
 
                 if (! $dryRun) {
-                    $invoice = Invoice::create([
-                        'tenant_id' => $tenant->id,
-                        'contract_id' => $contract->id,
-                        'customer_id' => $contract->customer_id,
-                        'room_id' => $contract->room_id,
-                        'room_fee' => $roomFee,
-                        'total_amount' => $totalAmount,
-                        'water_fee' => $waterFee,
-                        'electricity_fee' => $electricityFee,
-                        'service_fee' => $serviceFee,
-                        'status' => 'sent',
-                        'due_date' => $dueDate->toDateString(),
-                    ]);
+                    $invoice = Invoice::withoutGlobalScope('tenant')->firstOrCreate(
+                        [
+                            'tenant_id' => $tenant->id,
+                            'contract_id' => $contract->id,
+                            'billing_month' => $month->format('Y-m'),
+                        ],
+                        [
+                            'customer_id' => $contract->customer_id,
+                            'room_id' => $contract->room_id,
+                            'room_fee' => $roomFee,
+                            'total_amount' => $totalAmount,
+                            'water_fee' => $waterFee,
+                            'electricity_fee' => $electricityFee,
+                            'service_fee' => $serviceFee,
+                            'status' => 'sent',
+                            'due_date' => $dueDate->toDateString(),
+                        ]
+                    );
+
+                    if (! $invoice->wasRecentlyCreated) {
+                        $skipped++;
+
+                        continue;
+                    }
 
                     $this->line(sprintf(
                         '  [%s] Created %s for room %s — %s THB',
@@ -130,14 +162,14 @@ final class GenerateMonthlyInvoices extends Command
                 if (! $tenant) {
                     continue;
                 }
-                \App\Support\OwnerNotifier::pushLineToOwners(
+                OwnerNotifier::pushLineToOwners(
                     $tenant,
                     'invoice_create_day',
-                    app(\App\Services\Line\MessageBuilder::class)->ownerInvoiceCreateDay($tenant->name, $countCreated, route('app.invoices')),
+                    app(MessageBuilder::class)->ownerInvoiceCreateDay($tenant->name, $countCreated, route('app.invoices')),
                     ['count' => $countCreated, 'month' => $month->format('Y-m')],
                     null,
                     'invoice_create_day:'.$month->format('Y-m'),
-                    app(\App\Services\Line\OwnerFlexBuilder::class)->invoiceCreateDay($tenant->name, $countCreated, route('app.invoices')),
+                    app(OwnerFlexBuilder::class)->invoiceCreateDay($tenant->name, $countCreated, route('app.invoices')),
                 );
             }
         }
